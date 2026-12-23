@@ -1,0 +1,14 @@
+{
+    "port": "/dev/ttyS0",
+    "baudrate": 2400,
+    "key": "016F76543457DE95260FF087B9C640A9",
+    "printValue": true,
+    "useMQTT": false,
+    "mqttbrokerip": "192.168.0.100",
+    "mqttbrokerport": 1833,
+    "mqttbrokeruser": "",
+    "mqttbrokerpasswort": "",
+    "useInfluxdb": false,
+    "influxdbip": "",
+    "influxdbport":"" 
+}

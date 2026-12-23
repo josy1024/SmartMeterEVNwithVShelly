@@ -1,0 +1,21 @@
+[Unit]
+Description=Virtual Shelly 3EM Emulator
+# Ensure networking is up before starting
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Changed type to 'simple' as the script doesn't use systemd notification
+Type=simple
+Environment=PYTHONUNBUFFERED=true
+Restart=always
+# --- FIX: Set the working directory separately ---
+WorkingDirectory=/home/josy/virtualshelly
+# --- FIX: Execute Python directly without shell commands or unnecessary 'sudo' ---
+# systemd handles execution. Since you are using port 80 (a privileged port), 
+# the service will likely run as root to bind the port (as implied by your original 'sudo').
+ExecStart=/usr/bin/python3 v_shelly3em_4.py
+
+[Install]
+WantedBy=multi-user.target
+

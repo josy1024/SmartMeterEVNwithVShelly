@@ -1,0 +1,16 @@
+[Unit]
+Description=SmartMeterData Script
+After=multi-user.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+Environment=PYTHONUNBUFFERED=true
+Restart=always
+ExecStart=/usr/bin/python3 /home/josy/evn/SmartMeterEVNSagemcom-T210-D/AusleseSkript.py
+WatchdogSec=60
+# praktisch, um zu schnelle Restarts zu verhindern, wenn irgendwas nicht läuft
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target
