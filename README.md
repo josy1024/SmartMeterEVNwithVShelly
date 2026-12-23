@@ -17,6 +17,12 @@ sudo bash setup.sh
 
 Beim ersten Mal legt das Skript `/etc/raspigrid/smartmeter.json` und `/etc/raspigrid/virtualshelly.json` an und bricht ab. Schlüssel vom Netzbetreiber und MQTT-Zugang eintragen, Skript nochmal starten. Mit einem Backup vom alten Pi geht es in einem Schritt: `sudo bash setup.sh BACKUP.tgz`.
 
+Als `port` am besten den fixen Pfad des USB-Adapters eintragen. `/dev/ttyUSB0` kann nach einem Wackelkontakt `/dev/ttyUSB1` heißen.
+
+```bash
+ls /dev/serial/by-id/
+```
+
 ## RPi-Reporter (optional)
 
 ```bash
@@ -40,8 +46,9 @@ sudo bash setup.sh check
 journalctl -u smartmeter -u virtualshelly -f
 ```
 
-* smartmeter gilt erst als gestartet, wenn die ersten Werte verschickt sind. Kommt 60 s kein gültiges Telegramm, startet systemd den Dienst neu.
+* smartmeter gilt erst als gestartet, wenn die ersten Werte verschickt sind. Gehen 60 s keine Werte raus, weil der Zähler nichts liefert oder der MQTT-Broker weg ist, startet systemd den Dienst neu.
 * Der virtuelle Shelly antwortet mit HTTP 503, wenn der letzte Wert älter als 30 s ist.
+* Das Log liegt bei Raspberry Pi OS nur im RAM und ist nach einem Reboot weg.
 
 ## Tests
 

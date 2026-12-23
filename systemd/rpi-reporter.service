@@ -9,12 +9,14 @@ StartLimitIntervalSec=0
 Type=notify
 TimeoutStartSec=300
 Restart=always
-RestartSec=30
+# lang, weil jeder Start die ganze Paketliste liest
+RestartSec=300
 User=daemon
 SupplementaryGroups=video
 EnvironmentFile=/etc/raspigrid/reporter.env
 ExecStart=/usr/bin/python3 -u /opt/RPi-Reporter-MQTT2HA-Daemon/ISP-RPi-mqtt-daemon.py -c /etc/raspigrid-reporter
 StandardOutput=null
+StandardError=journal
 NoNewPrivileges=true
 ProtectHome=true
 

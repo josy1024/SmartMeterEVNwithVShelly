@@ -1,5 +1,5 @@
 diff --git a/ISP-RPi-mqtt-daemon.py b/ISP-RPi-mqtt-daemon.py
-index 68f6d83..03e62e3 100755
+index 68f6d83..645f7b1 100755
 --- a/ISP-RPi-mqtt-daemon.py
 +++ b/ISP-RPi-mqtt-daemon.py
 @@ -309,6 +309,10 @@ def getDaemonReleases():
@@ -22,3 +22,23 @@ index 68f6d83..03e62e3 100755
                             shell=True,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
+@@ -1291,7 +1295,7 @@ mqtt_client.on_publish = on_publish
+ mqtt_client.on_message = on_message
+ 
+ mqtt_client.will_set(lwt_sensor_topic, payload=lwt_offline_val, retain=True)
+-mqtt_client.will_set(lwt_command_topic, payload=lwt_offline_val, retain=True)
++# MQTT kennt nur ein Last Will, ein zweites würde das für die Sensoren überschreiben
+ 
+ if config['MQTT'].getboolean('tls', False):
+     # According to the docs, setting PROTOCOL_SSLv23 "Selects the highest protocol version
+@@ -1516,8 +1520,9 @@ TEST_INTERRUPT = (-2)
+ 
+ def periodTimeoutHandler():
+     print_line('- PERIOD TIMER INTERRUPT -', debug=True)
+-    handle_interrupt(TIMER_INTERRUPT)  # '0' means we have a timer interrupt!!!
++    # zuerst den nächsten Timer: ein Fehler beim Messen darf die weiteren Berichte nicht stoppen
+     startPeriodTimer()
++    handle_interrupt(TIMER_INTERRUPT)  # '0' means we have a timer interrupt!!!
+ 
+ 
+ def startPeriodTimer():

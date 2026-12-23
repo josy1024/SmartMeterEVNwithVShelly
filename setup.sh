@@ -33,7 +33,7 @@ check() {
     if ! systemctl is-active --quiet "$s"; then
       echo "!!  $s läuft NICHT, siehe: journalctl -u $s -n 50"; bad=1
     elif [ "${n:-0}" -gt 0 ]; then
-      echo "!!  $s läuft, wurde aber ${n}x neu gestartet, siehe: journalctl -u $s"; bad=1
+      echo "--  $s läuft, wurde seit dem Start ${n}x neu gestartet, siehe: journalctl -u $s"
     else
       echo "ok  $s läuft"
     fi
@@ -51,10 +51,10 @@ check() {
   return $bad
 }
 
-# Config aus dem Backup holen, aber nie eine vorhandene überschreiben
+# Config aus dem Backup holen, aber nie eine ausgefüllte überschreiben
 # $1 Ziel, $2 Pfad im Backup, $3 Vorlage
 install_config() {
-  if [ -f "$1" ]; then echo "$1 ist schon da, bleibt"; return; fi
+  if [ -f "$1" ] && ! cmp -s "$1" "$3"; then echo "$1 ist schon da, bleibt"; return; fi
   if [ -n "$BACKUP" ]; then
     tar -xzOf "$BACKUP" "$2" > "$TMP/config"
     install -m 640 -o root -g "$SVC_USER" "$TMP/config" "$1"
@@ -154,7 +154,8 @@ Unattended-Upgrade::Origins-Pattern {
 };
 EOF
 mkdir -p /etc/systemd/journald.conf.d
-printf '[Journal]\nSystemMaxUse=100M\n' > /etc/systemd/journald.conf.d/raspigrid.conf
+# Raspberry Pi OS hält das Journal nur im RAM (Runtime), das schont die SD-Karte
+printf '[Journal]\nSystemMaxUse=100M\nRuntimeMaxUse=20M\n' > /etc/systemd/journald.conf.d/raspigrid.conf
 install -m 644 "$SRC/systemd/monats-reboot.service" "$SRC/systemd/monats-reboot.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl restart systemd-journald
