@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 26.0.4 (2026-12-23)
 
 Doku
 * README: Liste der nötigen Hardware und Zugänge, Anleitung für den Raspberry Pi Zero 2 W von der leeren SD-Karte bis zu Home Assistant und Batteriespeicher.
