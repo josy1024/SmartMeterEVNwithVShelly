@@ -1,6 +1,6 @@
 # Architektur-Briefing SmartMeterEVNwithVShelly
 
-Stand: v26.0.4, Dezember 2026
+Stand: v26.0.5, Dezember 2026
 
 ## Zusammenfassung
 

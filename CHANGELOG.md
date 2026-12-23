@@ -1,5 +1,10 @@
 # Changelog
 
+## 26.0.5 (2026-12-23)
+
+Doku
+* Architektur-Briefing in `doc/architektur-briefing.md`: Zusammenfassung, Komponenten, Techniken im Detail und Verhalten bei Ausfällen. Im README verlinkt.
+
 ## 26.0.4 (2026-12-23)
 
 Doku

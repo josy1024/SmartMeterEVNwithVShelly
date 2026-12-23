@@ -6,6 +6,8 @@ Läuft auf einem Raspberry Pi Zero 2 W mit Raspberry Pi OS Lite, Debian 13 (trix
 
 ![Architektur: Zähler, Raspberry Pi, MQTT-Broker, Home Assistant und Batteriespeicher](doc/architektur.svg)
 
+Wie das Ganze aufgebaut ist und warum, steht im [Architektur-Briefing](doc/architektur-briefing.md).
+
 ## Was du brauchst
 
 Hardware
