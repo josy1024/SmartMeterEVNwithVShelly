@@ -4,6 +4,8 @@ Liest den EVN-Smartmeter (Netz NÖ, Sagemcom T210-D) über die Kundenschnittstel
 
 Läuft auf einem Raspberry Pi Zero 2 W mit Raspberry Pi OS Lite, Debian 13 (trixie). Alle Python-Pakete für Zähler und Shelly kommen aus Debian, es gibt dafür kein pip und kein venv.
 
+![Architektur: Zähler, Raspberry Pi, MQTT-Broker, Home Assistant und Batteriespeicher](doc/architektur.svg)
+
 ## Einrichten
 
 ```bash

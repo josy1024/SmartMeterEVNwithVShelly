@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 590" role="img" aria-labelledby="t d" font-family="system-ui, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Architektur SmartMeterEVNwithVShelly</title>
+  <desc id="d">Der EVN-Smartmeter schickt Telegramme über M-Bus und USB an den Raspberry Pi. Der Dienst smartmeter entschlüsselt sie und veröffentlicht die Werte per MQTT. Home Assistant und der Dienst virtualshelly lesen sie vom Broker. virtualshelly gibt sie per HTTP an den Batteriespeicher weiter.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#475569"/>
+    </marker>
+  </defs>
+  <style>
+    text { fill: #1e293b; font-size: 14px; text-anchor: middle }
+    .h { font-size: 17px; font-weight: 600 }
+    .s { fill: #475569; font-size: 13px }
+    .l { text-anchor: start }
+    .box { fill: #fff; stroke: #94a3b8; stroke-width: 1.5 }
+    .svc { fill: #e0f2fe; stroke: #0284c7; stroke-width: 1.5 }
+    .flow { fill: none; stroke: #475569; stroke-width: 2; marker-end: url(#a) }
+  </style>
+  <rect width="1260" height="590" rx="12" fill="#f8fafc"/>
+  <text class="h l" x="30" y="42">Vom Zähler zu Home Assistant und Batteriespeicher</text>
+
+  <rect x="300" y="75" width="340" height="485" rx="12" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text class="h" x="470" y="104">Raspberry Pi, Debian 13</text>
+
+  <rect class="box" x="30" y="135" width="160" height="110" rx="8"/>
+  <text class="h" x="110" y="172">EVN-Smartmeter</text>
+  <text class="s" x="110" y="197">Kundenschnittstelle</text>
+  <text class="s" x="110" y="217">AES-verschlüsselt</text>
+
+  <rect class="svc" x="325" y="125" width="290" height="130" rx="8"/>
+  <text class="h" x="470" y="156">smartmeter</text>
+  <text class="s" x="470" y="179">AusleseSkript.py</text>
+  <text x="470" y="207">Prüfsumme prüfen, entschlüsseln,</text>
+  <text x="470" y="227">Messwerte verschicken</text>
+
+  <rect class="svc" x="325" y="295" width="290" height="130" rx="8"/>
+  <text class="h" x="470" y="326">virtualshelly</text>
+  <text class="s" x="470" y="349">virtualshelly.py, Port 80</text>
+  <text x="470" y="377">spielt einen Shelly 3EM,</text>
+  <text x="470" y="397">nur mit frischen Werten</text>
+
+  <text class="l" x="325" y="462">systemd</text>
+  <text class="s l" x="325" y="481">startet smartmeter neu, wenn 60 s nichts kommt</text>
+  <text class="l" x="325" y="515">/etc/raspigrid/*.json</text>
+  <text class="s l" x="325" y="534">Zählerschlüssel, MQTT-Zugang, nicht im Repo</text>
+
+  <rect class="box" x="790" y="135" width="170" height="110" rx="8"/>
+  <text class="h" x="875" y="184">MQTT-Broker</text>
+  <text class="s" x="875" y="209">Smartmeter/*</text>
+
+  <rect class="box" x="1060" y="135" width="170" height="110" rx="8"/>
+  <text class="h" x="1145" y="184">Home Assistant</text>
+  <text class="s" x="1145" y="209">Sensoren, Energie</text>
+
+  <rect class="box" x="1060" y="330" width="170" height="110" rx="8"/>
+  <text class="h" x="1145" y="379">Batteriespeicher</text>
+  <text class="s" x="1145" y="404">regelt nach Netzbezug</text>
+
+  <path class="flow" d="M190 190H323"/>
+  <text x="245" y="178">M-Bus, USB</text>
+  <text class="s" x="245" y="211">alle 5 s</text>
+
+  <path class="flow" d="M615 190H788"/>
+  <text x="715" y="178">MQTT</text>
+
+  <path class="flow" d="M960 190H1058"/>
+  <text x="1009" y="178">MQTT</text>
+
+  <path class="flow" d="M875 245V330H617"/>
+  <text x="750" y="318">MQTT</text>
+
+  <path class="flow" d="M615 395H1058"/>
+  <text x="850" y="383">HTTP /status, /emeter/0 bis 2</text>
+  <text class="s" x="850" y="417">503, wenn Werte älter als 30 s sind</text>
+</svg>
