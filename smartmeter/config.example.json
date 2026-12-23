@@ -1,14 +1,8 @@
 {
-    "port": "/dev/ttyS0",
-    "baudrate": 2400,
-    "key": "016F76543457DE95260FF087B9C640A9",
-    "printValue": true,
-    "useMQTT": false,
+    "port": "/dev/ttyUSB0",
+    "key": "SCHLUESSEL-VOM-NETZBETREIBER-32-HEX-ZEICHEN",
     "mqttbrokerip": "192.168.0.100",
-    "mqttbrokerport": 1833,
+    "mqttbrokerport": 1883,
     "mqttbrokeruser": "",
-    "mqttbrokerpasswort": "",
-    "useInfluxdb": false,
-    "influxdbip": "",
-    "influxdbport":"" 
+    "mqttbrokerpasswort": ""
 }

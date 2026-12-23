@@ -1,0 +1,9 @@
+[Unit]
+Description=Reboot am ersten Samstag im Monat
+
+[Timer]
+OnCalendar=Sat *-*-01..07 10:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

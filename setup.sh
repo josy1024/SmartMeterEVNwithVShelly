@@ -1,143 +1,123 @@
 #!/usr/bin/env bash
-# setup-raspigrid.sh
-# Richtet raspigrid (Pi Zero 2 W) auf einer frischen SD-Karte ein.
-# Voraussetzung: Raspberry Pi OS Lite 64 bit, Debian 13 (trixie), Benutzer josy.
+# Richtet Smartmeter und virtuellen Shelly auf dem Pi ein.
+# Voraussetzung: Raspberry Pi OS Lite, Debian 13 (trixie).
 #
-#   sudo bash setup-raspigrid.sh /home/josy/raspigrid-setup.tgz   einrichten
-#   sudo bash setup-raspigrid.sh check                            nur prüfen
+#   sudo bash setup.sh BACKUP.tgz   erste Einrichtung, Zugangsdaten aus dem Backup
+#   sudo bash setup.sh              Update, oder erste Einrichtung ohne Backup
+#   sudo bash setup.sh check        nur prüfen
 #
-# Kann man mehrmals laufen lassen. Auf der alten Karte (Debian 11) bricht es ab.
+# Kann man mehrmals laufen lassen. Vorhandene Configs in /etc/raspigrid bleiben, wie sie sind.
 
 set -euo pipefail
 
-SM_DIR=/home/josy/evn/SmartMeterEVNSagemcom-T210-D
-VS_DIR=/home/josy/virtualshelly
+SRC=$(cd "$(dirname "$0")" && pwd)
+APP=/opt/raspigrid
+CONF=/etc/raspigrid
+SVC_USER=raspigrid
 RP_DIR=/opt/RPi-Reporter-MQTT2HA-Daemon
-BASE=/opt/raspigrid
-VENV=$BASE/venv
-RP_VENV=$BASE/venv-reporter
-SERVICES=(smartmeter virtualshelly)
+RP_VENV=$APP/venv-reporter
+OLD_SM=home/josy/evn/SmartMeterEVNSagemcom-T210-D/config.json
+OLD_VS=home/josy/virtualshelly/config.json
 
-say()  { printf '\n== %s\n' "$*"; }
-die()  { printf 'ABBRUCH: %s\n' "$*" >&2; exit 1; }
+say() { printf '\n== %s\n' "$*"; }
+die() { printf 'ABBRUCH: %s\n' "$*" >&2; exit 1; }
 
 check() {
-  local bad=0 s
+  local bad=0 s n
   say "Prüfung"
-  for s in smartmeter virtualshelly rpi-reporter; do
-    systemctl cat "$s" >/dev/null 2>&1 || { echo "--  $s ist nicht eingerichtet"; continue; }
-    if systemctl is-active --quiet "$s"; then
-      echo "ok  $s läuft (Neustarts: $(systemctl show -p NRestarts --value "$s"))"
-    else
+  for s in smartmeter virtualshelly; do
+    n=$(systemctl show -p NRestarts --value "$s" 2>/dev/null || echo 0)
+    if ! systemctl is-active --quiet "$s"; then
       echo "!!  $s läuft NICHT, siehe: journalctl -u $s -n 50"; bad=1
+    elif [ "${n:-0}" -gt 0 ]; then
+      echo "!!  $s läuft, wurde aber ${n}x neu gestartet, siehe: journalctl -u $s"; bad=1
+    else
+      echo "ok  $s läuft"
     fi
   done
-  if [ -e /dev/ttyUSB0 ]; then echo "ok  /dev/ttyUSB0 ist da"
-  else echo "!!  /dev/ttyUSB0 fehlt, steckt der Zähler-Adapter?"; bad=1; fi
-  if grep -q ':80 ' <<<"$(ss -ltn)"; then echo "ok  Port 80 offen (virtueller Shelly)"
-  else echo "!!  auf Port 80 hört niemand"; bad=1; fi
-  free -m
-  echo "Ob in Home Assistant frische Werte ankommen, musst du dort selbst anschauen."
+  # 200 gibt es nur, wenn die ganze Kette steht: Zähler, MQTT, Shelly
+  if curl -fsS -m 5 -o /dev/null http://127.0.0.1/status; then
+    echo "ok  virtueller Shelly liefert frische Zählerwerte"
+  else
+    echo "!!  virtueller Shelly liefert keine frischen Werte"; bad=1
+  fi
+  if systemctl cat rpi-reporter >/dev/null 2>&1; then
+    if systemctl is-active --quiet rpi-reporter; then echo "ok  rpi-reporter läuft"
+    else echo "--  rpi-reporter läuft nicht, für Zähler und Shelly egal"; fi
+  fi
   return $bad
 }
 
+# Config aus dem Backup holen, aber nie eine vorhandene überschreiben
+# $1 Ziel, $2 Pfad im Backup, $3 Vorlage
+install_config() {
+  if [ -f "$1" ]; then echo "$1 ist schon da, bleibt"; return; fi
+  if [ -n "$BACKUP" ]; then
+    tar -xzOf "$BACKUP" "$2" > "$TMP/config"
+    install -m 640 -o root -g "$SVC_USER" "$TMP/config" "$1"
+    echo "$1 aus dem Backup übernommen"
+  else
+    install -m 640 -o root -g "$SVC_USER" "$3" "$1"
+    NEED_EDIT+=("$1")
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "bitte mit sudo starten"
-if [ "${1:-}" = check ]; then check; exit $?; fi
+if [ "${1:-}" = check ]; then
+  if check; then exit 0; else exit 1; fi
+fi
 
 # --- Vorprüfung, bevor irgendwas geändert wird ---
 BACKUP=${1:-}
-[ -n "$BACKUP" ] || die "Pfad zum Backup fehlt: sudo bash $0 /home/josy/raspigrid-setup.tgz"
-[ -f "$BACKUP" ] || die "Backup nicht gefunden: $BACKUP"
 . /etc/os-release
-[ "${VERSION_CODENAME:-}" = trixie ] || die "das ist ${PRETTY_NAME:-unbekannt}, nicht Debian 13. Falsche Karte?"
-[ "$(dpkg --print-architecture)" = arm64 ] || die "das ist kein 64-bit-System"
-id josy >/dev/null 2>&1 || die "Benutzer josy fehlt"
+[ "${VERSION_CODENAME:-}" = trixie ] || die "das ist ${PRETTY_NAME:-unbekannt}, nicht Debian 13"
+HAS_RP=0
+if [ -n "$BACKUP" ]; then
+  [ -f "$BACKUP" ] || die "Backup nicht gefunden: $BACKUP"
+  LIST=$(tar -tzf "$BACKUP")
+  for f in "$OLD_SM" "$OLD_VS"; do
+    grep -qxF "$f" <<<"$LIST" || die "im Backup fehlt $f"
+  done
+  if grep -qxF "${RP_DIR#/}/ISP-RPi-mqtt-daemon.py" <<<"$LIST"; then HAS_RP=1; fi
+fi
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
 
-LIST=$(tar -tzf "$BACKUP")
-for f in "${SM_DIR#/}/AusleseSkript.py" "${VS_DIR#/}/v_shelly3em_4.py" \
-         etc/systemd/system/smartmeter.service etc/systemd/system/virtualshelly.service; do
-  grep -qx "$f" <<<"$LIST" || die "im Backup fehlt $f"
-done
-
-say "System aktualisieren (dauert am Zero)"
+say "Pakete (dauert am Zero)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get -y full-upgrade
-apt-get -y install python3-venv unattended-upgrades
+apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
+apt-get -y install python3-serial python3-paho-mqtt python3-sdnotify \
+  python3-pycryptodome python3-flask curl unattended-upgrades
 
-say "Skripte und Dienste aus dem Backup holen"
-systemctl stop "${SERVICES[@]}" rpi-reporter 2>/dev/null || true
-WANT=("${SM_DIR#/}" "${VS_DIR#/}" etc/systemd/system/smartmeter.service etc/systemd/system/virtualshelly.service)
-HAS_RP=0
-if grep -q "^${RP_DIR#/}/ISP-RPi-mqtt-daemon.py$" <<<"$LIST"; then HAS_RP=1; WANT+=("${RP_DIR#/}"); fi
-tar -xzf "$BACKUP" -C / "${WANT[@]}"
-chown -R josy:josy /home/josy/evn "$VS_DIR"
+say "Skripte, Configs und Dienste"
+id "$SVC_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
+install -d -m 755 "$APP"
+install -d -m 750 -o root -g "$SVC_USER" "$CONF"
+NEED_EDIT=()
+install_config "$CONF/smartmeter.json" "$OLD_SM" "$SRC/smartmeter/config.example.json"
+install_config "$CONF/virtualshelly.json" "$OLD_VS" "$SRC/virtualshelly/config.example.json"
+install -m 644 "$SRC/smartmeter/AusleseSkript.py" "$SRC/virtualshelly/virtualshelly.py" "$APP/"
+for s in smartmeter virtualshelly; do
+  install -m 644 "$SRC/systemd/$s.service" /etc/systemd/system/
+  # Drop-in vom alten Setup-Skript, würde sonst den alten Startbefehl erzwingen
+  rm -f "/etc/systemd/system/$s.service.d/venv.conf"
+done
 
-say "Python-Pakete für smartmeter und virtualshelly"
-mkdir -p "$BASE"
-cat > "$BASE/requirements.txt" <<'EOF'
-# paho-mqtt: bewusst 1.6.1 wie bisher bei root, ab 2.0 geändertes API
-paho-mqtt==1.6.1
-gurux-dlms==1.0.143
-# liefert pkg_resources für gurux-dlms, neuere setuptools haben es nicht mehr
-setuptools<81
-pyserial==3.5
-sdnotify==0.3.2
-pycryptodomex>=3.20,<4
-beautifulsoup4>=4.12,<5
-lxml>=5.3,<7
-flask>=3,<4
-EOF
-[ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
-"$VENV/bin/pip" install --no-cache-dir --only-binary=lxml,pycryptodomex -r "$BASE/requirements.txt"
-
-"$VENV/bin/python" - <<'EOF' || die "Python-Import klappt nicht, Dienste werden nicht gestartet"
-import serial, sdnotify, lxml
-import paho.mqtt.client
-from bs4 import BeautifulSoup
-from Cryptodome.Cipher import AES
-from flask import Flask, jsonify
-from gurux_dlms.GXDLMSTranslator import GXDLMSTranslator
-from gurux_dlms.TranslatorOutputType import TranslatorOutputType
-print("Importe ok")
-EOF
-
-say "Dienste auf das venv umstellen"
-# Original-Units bleiben wie sie waren, nur der Startbefehl wird überschrieben
-dropin() {
-  mkdir -p "/etc/systemd/system/$1.service.d"
-  printf '[Service]\nExecStart=\nExecStart=%s\n' "$2" > "/etc/systemd/system/$1.service.d/venv.conf"
-}
-dropin smartmeter    "$VENV/bin/python $SM_DIR/AusleseSkript.py"
-dropin virtualshelly "$VENV/bin/python v_shelly3em_4.py"
-
-if [ "$HAS_RP" = 1 ] && [ -f "$RP_DIR/requirements.txt" ]; then
+if [ "$HAS_RP" = 1 ] && [ ! -d "$RP_DIR" ]; then
   say "RPi-Reporter"
+  tar -xzf "$BACKUP" -C / "${RP_DIR#/}"
+  chown root:daemon "$RP_DIR/config.ini"
+  chmod 640 "$RP_DIR/config.ini"
+fi
+if [ -f "$RP_DIR/requirements.txt" ] && [ ! -f /etc/systemd/system/rpi-reporter.service ]; then
+  apt-get -y install python3-venv
   [ -x "$RP_VENV/bin/python" ] || python3 -m venv "$RP_VENV"
   if "$RP_VENV/bin/pip" install --no-cache-dir -r "$RP_DIR/requirements.txt" 'paho-mqtt<2'; then
-    cat > /etc/systemd/system/rpi-reporter.service <<EOF
-[Unit]
-Description=RPi Reporter MQTT2HA
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-User=daemon
-SupplementaryGroups=video
-WorkingDirectory=$RP_DIR
-ExecStart=$RP_VENV/bin/python -u $RP_DIR/ISP-RPi-mqtt-daemon.py
-Restart=always
-RestartSec=30
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    SERVICES+=(rpi-reporter)
+    install -m 644 "$SRC/systemd/rpi-reporter.service" /etc/systemd/system/
   else
     echo "Reporter-Pakete klappen nicht, der Reporter bleibt aus. Zähler und Shelly sind nicht betroffen."
   fi
-else
-  echo "RPi-Reporter nicht im Backup, wird ausgelassen."
 fi
 
 say "Updates automatisch, Logs begrenzen, Reboot am ersten Samstag im Monat um 10:00"
@@ -152,33 +132,24 @@ Unattended-Upgrade::Origins-Pattern {
 EOF
 mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nSystemMaxUse=100M\n' > /etc/systemd/journald.conf.d/raspigrid.conf
-cat > /etc/systemd/system/monats-reboot.service <<'EOF'
-[Unit]
-Description=Monatlicher Reboot
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/systemctl --no-block reboot
-EOF
-cat > /etc/systemd/system/monats-reboot.timer <<'EOF'
-[Unit]
-Description=Reboot am ersten Samstag im Monat
-
-[Timer]
-OnCalendar=Sat *-*-01..07 10:00:00
-Persistent=false
-
-[Install]
-WantedBy=timers.target
-EOF
-
-say "Starten"
+install -m 644 "$SRC/systemd/monats-reboot.service" "$SRC/systemd/monats-reboot.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl restart systemd-journald
 systemctl enable --now monats-reboot.timer
-systemctl enable "${SERVICES[@]}"
-systemctl restart "${SERVICES[@]}" || true
-echo "90 Sekunden warten, damit der systemd-Watchdog (60 s) auch einmal dran war"
-sleep 90
+
+if [ "${#NEED_EDIT[@]}" -gt 0 ]; then
+  die "Zugangsdaten eintragen in ${NEED_EDIT[*]}, dann nochmal: sudo bash $0"
+fi
+
+say "Starten (smartmeter wartet auf das erste Telegramm)"
+systemctl enable smartmeter virtualshelly
+systemctl restart virtualshelly || true
+systemctl restart smartmeter || true
+if [ -f /etc/systemd/system/rpi-reporter.service ]; then
+  systemctl enable rpi-reporter
+  systemctl restart rpi-reporter || true
+fi
+echo "70 Sekunden warten, damit der Watchdog (60 s) auch einmal dran war"
+sleep 70
 check || die "etwas passt noch nicht, siehe oben"
-say "Fertig. Jetzt HA anschauen, dann einmal 'sudo reboot' und danach 'sudo bash $0 check'"
+say "Fertig. Jetzt Home Assistant und Zendure anschauen."

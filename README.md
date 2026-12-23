@@ -1,0 +1,44 @@
+# SmartMeterEVNwithVShelly
+
+Liest den EVN-Smartmeter (Netz NÖ, Sagemcom T210-D) über die Kundenschnittstelle aus, schickt die Werte per MQTT an Home Assistant und gibt sie als virtueller Shelly 3EM per HTTP weiter, zum Beispiel an einen Batteriespeicher.
+
+Läuft auf einem Raspberry Pi Zero 2 W mit Raspberry Pi OS Lite, Debian 13 (trixie). Alle Python-Pakete für Zähler und Shelly kommen aus Debian, es gibt dafür kein pip und kein venv.
+
+## Einrichten
+
+```bash
+sudo apt install git
+git clone https://github.com/josy1024/SmartMeterEVNwithVShelly.git
+cd SmartMeterEVNwithVShelly
+sudo bash setup.sh
+```
+
+Beim ersten Mal legt das Skript `/etc/raspigrid/smartmeter.json` und `/etc/raspigrid/virtualshelly.json` an und bricht ab. Schlüssel vom Netzbetreiber und MQTT-Zugang eintragen, Skript nochmal starten. Mit einem Backup vom alten Pi geht es in einem Schritt: `sudo bash setup.sh BACKUP.tgz`.
+
+## Update
+
+```bash
+git pull && sudo bash setup.sh
+```
+
+Die Configs in `/etc/raspigrid` bleiben dabei unverändert.
+
+## Prüfen
+
+```bash
+sudo bash setup.sh check
+journalctl -u smartmeter -u virtualshelly -f
+```
+
+* smartmeter gilt erst als gestartet, wenn die ersten Werte verschickt sind. Kommt 60 s kein gültiges Telegramm, startet systemd den Dienst neu.
+* Der virtuelle Shelly antwortet mit HTTP 503, wenn der letzte Wert älter als 30 s ist.
+
+## Tests
+
+```bash
+python3 -m unittest discover tests
+```
+
+## Herkunft
+
+Auslesen des Zählers nach [SmartMeterEVNSagemcom-T210-D](https://github.com/josy1024/SmartMeterEVNSagemcom-T210-D), ursprünglich von greenMike, [Anleitung von Michael Reitbauer](https://www.michaelreitbauer.at/smart-meter-monitoring/). Lizenz: GPL-3.0, siehe LICENSE.

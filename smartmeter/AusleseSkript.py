@@ -1,333 +1,148 @@
+"""Liest den EVN-Smartmeter (M-Bus, DLMS verschlüsselt) und schickt die Werte per MQTT.
+
+Aufruf: AusleseSkript.py [config.json]
+systemd: READY kommt nach den ersten verschickten Werten, WATCHDOG nach jedem
+weiteren Telegramm. "läuft" heißt damit: es kommen wirklich Daten an.
+"""
 import json
-import sys
 import os
-import serial
-from datetime import datetime
-from datetime import timezone
-from binascii import unhexlify
-from gurux_dlms.GXDLMSTranslator import GXDLMSTranslator
-from gurux_dlms.TranslatorOutputType import TranslatorOutputType
-from bs4 import BeautifulSoup
-from Cryptodome.Cipher import AES
-from time import sleep
-import xml.etree.ElementTree as ET
+import sys
 import time
+from datetime import datetime, timezone
+
+import paho.mqtt.client as mqtt
 import sdnotify
+import serial
+from Cryptodome.Cipher import AES
+
+TELEGRAM_BYTES = 282
+# Der Zähler sendet alle 5 s rund 1,2 s lang. 2,5 s nach einem Fehlstart ist sicher Pause.
+RESYNC_SECONDS = 2.5
+NEEDED_CONFIG = ("port", "key", "mqttbrokerip", "mqttbrokerport", "mqttbrokeruser", "mqttbrokerpasswort")
+
+# OBIS-Kennzahl: (Name, Faktor, Nachkommastellen)
+OBIS = {
+    "0100010800ff": ("WirkenergieBezug", 0.001, 3),
+    "0100020800ff": ("WirkenergieLieferung", 0.001, 3),
+    "0100010700ff": ("WirkleistungBezug", 1, 0),
+    "0100020700ff": ("WirkleistungLieferung", 1, 0),
+    "0100200700ff": ("SpannungL1", 0.1, 1),
+    "0100340700ff": ("SpannungL2", 0.1, 1),
+    "0100480700ff": ("SpannungL3", 0.1, 1),
+    "01001f0700ff": ("StromL1", 0.01, 2),
+    "0100330700ff": ("StromL2", 0.01, 2),
+    "0100470700ff": ("StromL3", 0.01, 2),
+    "01000d0700ff": ("Leistungsfaktor", 0.001, 3),
+}
+# DLMS-Datentyp: Länge in Bytes (uint32, uint16)
+UINT_BYTES = {0x06: 4, 0x12: 2}
 
 
-# Aktuellen Dateipfad finden und mit config.json erweitern
-configFile = os.path.dirname(os.path.realpath(__file__)) + '/config.json'
-
-# Überprüfung ob ein Config Datei vorhanden ist sonst kommt eine Fehlermeldung und beendet das Programm
-if not os.path.exists(configFile):
-    print("Kein Configfile gefunden bitte eines anlegen.")
-    sys.exit(-1)
-
-# Überprüfung ob die Config gelesen werden kann
-if not os.access(configFile, os.R_OK):
-    print("ConfigFile " + configFile + " kann nicht gelesen werden!\n\n")
-    sys.exit(-2)
-
-# Einlesen der Config
-config = json.load(open(configFile))
-
-# Überprüfung ob alle Daten in der Config vorhanden sind
-neededConfig = ['port', 'baudrate', 'key', 'printValue', 'useMQTT', 'mqttbrokerip', 'mqttbrokerport',
-                'mqttbrokeruser', 'mqttbrokerpasswort', 'useInfluxdb', 'influxdbip', 'influxdbport']
-for conf in neededConfig:
-    if conf not in config:
-        print(conf + ' Fehlt im Configfile!')
-        sys.exit(3)
+class TelegramError(Exception):
+    """Telegramm unvollständig, gestört oder nicht entschlüsselbar."""
 
 
-# Schlüssel eingeben zB. "36C66639E48A8CA4D6BC8B282A793BBB"
-key = config['key']
-
-# Aktulle Werte auf Console ausgeben (True | False)
-printValue = config['printValue']
-
-# MQTT Verwenden (True | False) und Grundeinstellungen
-useMQTT = config['useMQTT']
-mqttBroker = config['mqttbrokerip']
-mqttport = config['mqttbrokerport']  # 1883 ist der Standard Port
-# wenn kein User verwendet wird leer lassen ""
-mqttuser = config['mqttbrokeruser']
-# wenn kein Passwort verwendet wird leer lassen ""
-mqttpasswort = config['mqttbrokerpasswort']
+def load_config(path):
+    with open(path, encoding="utf-8") as f:
+        config = json.load(f)
+    missing = [k for k in NEEDED_CONFIG if k not in config]
+    if missing:
+        raise SystemExit(f"In {path} fehlt: {', '.join(missing)}")
+    return config
 
 
-# Comport Config/Init
-comport = config['port']
-
-# InfluxDB Config/init
-useinfluxdb = config['useInfluxdb']
-influxdbhost = config['influxdbip']
-influxdbport = config['influxdbport']
-influxdbdatenbank = 'SmartMeter'
-
-tr = GXDLMSTranslator()
-ser = serial.Serial(port=comport,
-                    baudrate=2400,
-                    bytesize=serial.EIGHTBITS,
-                    parity=serial.PARITY_NONE,
-                    stopbits=serial.STOPBITS_ONE
-                    )
-
-#uptime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-uptime = datetime.now(timezone.utc).isoformat()
-
-# MQTT Init
-if useMQTT:
-    import paho.mqtt.client as mqtt
-    try:
-        client = mqtt.Client("SmartMeter")
-        client.username_pw_set(mqttuser, mqttpasswort)
-        client.connect(mqttBroker, mqttport)
-    except:
-        print("Die Ip Adresse des Brokers ist falsch!")
-        sys.exit()
-
-if useinfluxdb:
-    from influxdb import InfluxDBClient
-    try:
-        clientinfluxdb = InfluxDBClient(
-            host=influxdbhost, port=influxdbport, database=influxdbdatenbank)
-    except Exception as err:
-        print("Kann nicht mit InfluxDB verbinden!")
-        print()
-        print("Fehler: ", format(err))
-        sys.exit()
+def decrypt(data, key):
+    """Prüft das erste M-Bus-Telegramm und gibt die entschlüsselte APDU zurück."""
+    if len(data) < 28 or data[0] != 0x68 or data[3] != 0x68 or data[1] != data[2]:
+        raise TelegramError("kein M-Bus-Start")
+    end = 4 + data[1]
+    if len(data) < end + 2 or data[end + 1] != 0x16:
+        raise TelegramError("Telegramm unvollständig")
+    if sum(data[4:end]) & 0xFF != data[end]:
+        raise TelegramError("Prüfsumme falsch")
+    nonce = data[11:19] + data[22:26]  # System Title + Frame Counter
+    apdu = AES.new(key, AES.MODE_GCM, nonce=nonce).decrypt(data[26:end])
+    if apdu[:2] != b"\x0f\x80":
+        raise TelegramError("Entschlüsselung ergibt keine Zählerdaten, stimmt der Schlüssel?")
+    return apdu
 
 
-# Werte im XML File
-octet_string_values = {}
-octet_string_values['0100010800FF'] = 'WirkenergieP'
-octet_string_values['0100020800FF'] = 'WirkenergieN'
-octet_string_values['0100010700FF'] = 'MomentanleistungP'
-octet_string_values['0100020700FF'] = 'MomentanleistungN'
-octet_string_values['0100200700FF'] = 'SpannungL1'
-octet_string_values['0100340700FF'] = 'SpannungL2'
-octet_string_values['0100480700FF'] = 'SpannungL3'
-octet_string_values['01001F0700FF'] = 'StromL1'
-octet_string_values['0100330700FF'] = 'StromL2'
-octet_string_values['0100470700FF'] = 'StromL3'
-octet_string_values['01000D0700FF'] = 'Leistungsfaktor'
+def parse(apdu):
+    """Holt die Messwerte aus der APDU. Fehlt einer, ist das ganze Telegramm ungültig."""
+    values = {}
+    for obis, (name, factor, digits) in OBIS.items():
+        marker = b"\x09\x06" + bytes.fromhex(obis)
+        pos = apdu.find(marker)
+        pos += len(marker)
+        size = UINT_BYTES.get(apdu[pos]) if pos >= len(marker) and pos < len(apdu) else None
+        raw = apdu[pos + 1:pos + 1 + size] if size else b""
+        if not size or len(raw) != size:
+            raise TelegramError(f"{name} fehlt im Telegramm")
+        number = int.from_bytes(raw, "big")
+        values[name] = round(number * factor, digits) if digits else number
+    values["Wirkleistunggesamt"] = values["WirkleistungBezug"] - values["WirkleistungLieferung"]
+    return values
 
 
-def evn_decrypt(frame, key, systemTitel, frameCounter):
-    """decrypts a frame it using AES encryption"""
-    frame = unhexlify(frame)
-    encryption_key = unhexlify(key)
-    init_vector = unhexlify(systemTitel + frameCounter)
-    cipher = AES.new(encryption_key, AES.MODE_GCM, nonce=init_vector)
-    return cipher.decrypt(frame).hex()
-
-
-n = sdnotify.SystemdNotifier()
-n.notify("READY=1")
-
-# MQTT
-if useMQTT:
-    connected = False
-    while not connected:
-        try:
-            client.reconnect()
-            connected = True
-        except:
-            print("Lost Connection to MQTT...Trying to reconnect in 2 Seconds")
-            time.sleep(2)
-    current_timestamp = datetime.now(timezone.utc).isoformat()
-    client.publish("Smartmeter/last_seen", current_timestamp)
-    client.publish("Smartmeter/uptime", uptime)
-    
-while 1:
-    daten = ser.read(size=282).hex()
-    mbusstart = daten[0:8]
-    frameLen = int("0x" + mbusstart[2:4], 16)
-    systemTitel = daten[22:38]
-    frameCounter = daten[44:52]
-    frame = daten[52:12+frameLen*2]
-    if mbusstart[0:2] == "68" and mbusstart[2:4] == mbusstart[4:6] and mbusstart[6:8] == "68":
-        print("Daten ok")
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code.is_failure:
+        print(f"MQTT-Broker lehnt ab: {reason_code}")
     else:
-        print("wrong M-Bus Start, restarting")
-        sleep(2.5)
-        ser.flushOutput()
-        ser.close()
-        ser.open()
+        print("MQTT verbunden")
 
-    apdu = evn_decrypt(frame, key, systemTitel, frameCounter)
-    if apdu[0:4] != "0f80":
-        continue
-    try:
-        xml = tr.pduToXml(apdu,)
-        # print("xml: ",xml)
 
-        root = ET.fromstring(xml)
-        found_lines = []
-        momentan = []
+def on_disconnect(client, userdata, flags, reason_code, properties):
+    print(f"MQTT getrennt: {reason_code}, neuer Versuch läuft automatisch")
 
-        items = list(root.iter())
-        for i, child in enumerate(items):
-            if child.tag == 'OctetString' and 'Value' in child.attrib:
-                value = child.attrib['Value']
-                if value in octet_string_values.keys():
-                    if ('Value' in items[i+1].attrib):
-                        if value in ['0100010700FF', '0100020700FF']:
-                            # special handling for momentanleistung
-                            momentan.append(
-                                int(items[i+1].attrib['Value'], 16))
-                        found_lines.append({'key': octet_string_values[value], 'value': int(
-                            items[i+1].attrib['Value'], 16)})
 
-#        print(found_lines)
-    except BaseException as err:
-        # print("APU: ", format(apdu))
-        print("Fehler: ", format(err))
-        continue
+def connect_mqtt(config):
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="SmartMeter")
+    if config["mqttbrokeruser"]:
+        client.username_pw_set(config["mqttbrokeruser"], config["mqttbrokerpasswort"])
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.reconnect_delay_set(1, 30)
+    client.connect_async(config["mqttbrokerip"], int(config["mqttbrokerport"]))
+    client.loop_start()
+    return client
 
-    try:
-        if len(momentan) == 2:
-            found_lines.append(
-                {'key': 'Momentanleistung', 'value': momentan[0]-momentan[1]})
 
-        for element in found_lines:
+def main():
+    default = os.path.join(os.path.dirname(os.path.realpath(__file__)), "config.json")
+    config = load_config(sys.argv[1] if len(sys.argv) > 1 else default)
+    key = bytes.fromhex(config["key"])
+    started = datetime.now(timezone.utc).isoformat()
+    systemd = sdnotify.SystemdNotifier()
+    client = connect_mqtt(config)
+    ready = False
 
-            if element['key'] == "WirkenergieP":
-                WirkenergieP = element['value']/1000
-            if element['key'] == "WirkenergieN":
-                WirkenergieN = element['value']/1000
-
-            if element['key'] == "MomentanleistungP":
-                MomentanleistungP = element['value']
-            if element['key'] == "MomentanleistungN":
-                MomentanleistungN = element['value']
-
-            if element['key'] == "SpannungL1":
-                SpannungL1 = element['value']*0.1
-            if element['key'] == "SpannungL2":
-                SpannungL2 = element['value']*0.1
-            if element['key'] == "SpannungL3":
-                SpannungL3 = element['value']*0.1
-
-            if element['key'] == "StromL1":
-                StromL1 = element['value']*0.01
-            if element['key'] == "StromL2":
-                StromL2 = element['value']*0.01
-            if element['key'] == "StromL3":
-                StromL3 = element['value']*0.01
-
-            if element['key'] == "Leistungsfaktor":
-                Leistungsfaktor = element['value']*0.001
-
-    except BaseException as err:
-        print("Fehler: ", format(err))
-        continue
-
-    # MQTT
-    if useMQTT:
-        connected = False
-        while not connected:
+    # Ist der Adapter weg, fliegt hier eine Exception und systemd startet neu.
+    with serial.Serial(config["port"], 2400, timeout=10) as port:
+        while True:
+            data = port.read(TELEGRAM_BYTES)
             try:
-                client.reconnect()
-                connected = True
-            except:
-                print("Lost Connection to MQTT...Trying to reconnect in 2 Seconds")
-                time.sleep(2)
+                if not data:
+                    raise TelegramError("keine Daten vom Zähler")
+                values = parse(decrypt(data, key))
+            except TelegramError as err:
+                print(f"Telegramm verworfen: {err}")
+                time.sleep(RESYNC_SECONDS)
+                port.reset_input_buffer()
+                continue
 
-    if printValue:
-        now = datetime.now()
-        print("\n\t\t*** KUNDENSCHNITTSTELLE ***\n\nOBIS Code\tBezeichnung\t\t\t Wert")
-        print(now.strftime("%d.%m.%Y %H:%M:%S"))
-        print("1.0.32.7.0.255\tSpannung L1 (V):\t\t " + str(round(SpannungL1, 2)))
-        print("1.0.52.7.0.255\tSpannung L2 (V):\t\t " + str(round(SpannungL2, 2)))
-        print("1.0.72.7.0.255\tSpannung L3 (V):\t\t " + str(round(SpannungL3, 2)))
-        print("1.0.31.7.0.255\tStrom L1 (A):\t\t\t " + str(round(StromL1, 2)))
-        print("1.0.51.7.0.255\tStrom L2 (A):\t\t\t " + str(round(StromL2, 2)))
-        print("1.0.71.7.0.255\tStrom L3 (A):\t\t\t " + str(round(StromL3, 2)))
-        print(
-            "1.0.1.7.0.255\tWirkleistung Bezug [W]: \t "+str(MomentanleistungP))
-        print(
-            "1.0.2.7.0.255\tWirkleistung Lieferung [W]:\t "+str(MomentanleistungN))
-        print("1.0.1.8.0.255\tWirkenergie Bezug [kWh]:\t "+str(WirkenergieP))
-        print(
-            "1.0.2.8.0.255\tWirkenergie Lieferung [kWh]:\t "+str(WirkenergieN))
-        print("-------------\tLeistungsfaktor:\t\t "+str(Leistungsfaktor))
-        print(
-            "-------------\tWirkleistunggesamt [w]:\t\t " + str(MomentanleistungP-MomentanleistungN))
+            if not client.is_connected():
+                print("Werte da, aber MQTT nicht verbunden: nicht verschickt")
+                continue
+            for name, value in values.items():
+                client.publish(f"Smartmeter/{name}", value)
+            client.publish("Smartmeter/last_seen", datetime.now(timezone.utc).isoformat())
+            client.publish("Smartmeter/uptime", started)
+            if not ready:
+                print(f"Erste Werte verschickt: {values['Wirkleistunggesamt']} W")
+                systemd.notify("READY=1")
+                ready = True
+            systemd.notify("WATCHDOG=1")
 
-    # MQTT
 
-    n.notify("WATCHDOG=1")
-    if useMQTT:
-        client.publish("Smartmeter/WirkenergieBezug", WirkenergieP)
-        client.publish("Smartmeter/WirkenergieLieferung", WirkenergieN)
-        client.publish("Smartmeter/WirkleistungBezug", MomentanleistungP)
-        client.publish("Smartmeter/WirkleistungLieferung", MomentanleistungN)
-        client.publish("Smartmeter/Wirkleistunggesamt",
-                       MomentanleistungP - MomentanleistungN)
-        client.publish("Smartmeter/SpannungL1", SpannungL1)
-        client.publish("Smartmeter/SpannungL2", SpannungL2)
-        client.publish("Smartmeter/SpannungL3", SpannungL3)
-        client.publish("Smartmeter/StromL1", StromL1)
-        client.publish("Smartmeter/StromL2", StromL2)
-        client.publish("Smartmeter/StromL3", StromL3)
-        client.publish("Smartmeter/Leistungsfaktor", Leistungsfaktor)
-        #current_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        current_timestamp = datetime.now(timezone.utc).isoformat()
-        client.publish("Smartmeter/last_seen", current_timestamp)
-        client.publish("Smartmeter/uptime", uptime)
-
-    try:
-        if useinfluxdb:
-            mytime = int(time.time()*1000000000)
-            json_body = [
-                {
-                    "measurement": "Wirkenergie",
-                    "fields": {
-                        "Bezug": WirkenergieP,
-                        "Lieferung": WirkenergieN
-                    },
-                    "time": mytime
-                },
-                {
-                    "measurement": "Momentanleistung",
-                    "fields": {
-                        "Bezug": MomentanleistungP,
-                        "Lieferung": MomentanleistungN,
-                        "Gesamt": MomentanleistungP-MomentanleistungN
-                    },
-                    "time": mytime
-                },
-                {
-                    "measurement": "Spannung",
-                    "fields": {
-                        "L1": SpannungL1,
-                        "L2": SpannungL2,
-                        "L3": SpannungL3,
-                    },
-                    "time": mytime
-                },
-                {
-                    "measurement": "Strom",
-                    "fields": {
-                        "L1": StromL1,
-                        "L2": StromL2,
-                        "L3": StromL3,
-                    },
-                    "time": mytime
-                },
-                {
-                    "measurement": "Leistungsfaktor",
-                    "fields": {
-                        "value": Leistungsfaktor
-                    },
-                    "time": mytime
-                }
-            ]
-            clientinfluxdb.write_points(json_body, database=influxdbdatenbank)
-    except BaseException as err:
-        print("Es ist ein Fehler aufgetreten.")
-        print()
-        print("Fehler: ", format(err))
-        sys.exit()
+if __name__ == "__main__":
+    main()

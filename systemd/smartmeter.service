@@ -1,16 +1,24 @@
 [Unit]
-Description=SmartMeterData Script
-After=multi-user.target
+Description=EVN Smartmeter nach MQTT
 Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
+# READY kommt erst nach den ersten verschickten Werten
 Type=notify
-Environment=PYTHONUNBUFFERED=true
-Restart=always
-ExecStart=/usr/bin/python3 /home/josy/evn/SmartMeterEVNSagemcom-T210-D/AusleseSkript.py
+TimeoutStartSec=90
 WatchdogSec=60
-# praktisch, um zu schnelle Restarts zu verhindern, wenn irgendwas nicht läuft
+Restart=always
 RestartSec=20
+User=raspigrid
+SupplementaryGroups=dialout
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/raspigrid/AusleseSkript.py /etc/raspigrid/smartmeter.json
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

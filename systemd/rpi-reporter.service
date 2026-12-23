@@ -1,0 +1,15 @@
+[Unit]
+Description=RPi Reporter MQTT2HA
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=daemon
+SupplementaryGroups=video
+WorkingDirectory=/opt/RPi-Reporter-MQTT2HA-Daemon
+ExecStart=/opt/raspigrid/venv-reporter/bin/python -u /opt/RPi-Reporter-MQTT2HA-Daemon/ISP-RPi-mqtt-daemon.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

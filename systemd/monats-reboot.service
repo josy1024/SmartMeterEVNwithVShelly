@@ -1,0 +1,6 @@
+[Unit]
+Description=Monatlicher Reboot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block reboot
