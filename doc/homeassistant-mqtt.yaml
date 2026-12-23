@@ -1,6 +1,7 @@
 # in configuration.yaml:
 # mqtt: !include mqtt.yaml
 # in mqtt.yaml inhalt:
+# expire_after: nach 60 s ohne neue Werte zeigt Home Assistant "nicht verfügbar" statt des letzten Werts
 sensor:
   - name: "WirkenergieBezug"
     unique_id: "WirkenergieBezug"
@@ -20,6 +21,7 @@ sensor:
     unique_id: "WirkleistungBezug"
     device_class: "power"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/WirkleistungBezug"
     unit_of_measurement: "W"
     suggested_display_precision: 0
@@ -27,6 +29,7 @@ sensor:
     unique_id: "WirkleistungLieferung"
     device_class: "power"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/WirkleistungLieferung"
     unit_of_measurement: "W"
     suggested_display_precision: 0
@@ -34,6 +37,7 @@ sensor:
     unique_id: "Wirkleistunggesamt"
     device_class: "power"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/Wirkleistunggesamt"
     unit_of_measurement: "W"
     suggested_display_precision: 0
@@ -41,6 +45,7 @@ sensor:
     unique_id: "SpannungL1"
     device_class: "voltage"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/SpannungL1"
     unit_of_measurement: "V"
     suggested_display_precision: 1
@@ -48,6 +53,7 @@ sensor:
     unique_id: "SpannungL2"
     device_class: "voltage"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/SpannungL2"
     unit_of_measurement: "V"
     suggested_display_precision: 2
@@ -55,6 +61,7 @@ sensor:
     unique_id: "SpannungL3"
     device_class: "voltage"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/SpannungL3"
     unit_of_measurement: "V"
     suggested_display_precision: 1
@@ -62,6 +69,7 @@ sensor:
     unique_id: "StromL1"
     device_class: "current"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/StromL1"
     unit_of_measurement: "A"
     suggested_display_precision: 2
@@ -69,6 +77,7 @@ sensor:
     unique_id: "StromL2"
     device_class: "current"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/StromL2"
     unit_of_measurement: "A"
     suggested_display_precision: 2
@@ -76,6 +85,7 @@ sensor:
     unique_id: "StromL3"
     device_class: "current"
     state_class: "measurement"
+    expire_after: 60
     state_topic: "Smartmeter/StromL3"
     unit_of_measurement: "A"
     suggested_display_precision: 2
@@ -84,6 +94,7 @@ sensor:
     state_topic: "Smartmeter/Leistungsfaktor"
     device_class: "power_factor"
     state_class: "measurement"
+    expire_after: 60
     suggested_display_precision: 3
   - name: "SmartmeterUptime"
     unique_id: "smartmeteruptime"

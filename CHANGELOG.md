@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht
+
+Geändert
+* `doc/homeassistant-mqtt.yaml`: Leistung, Spannung, Strom und Leistungsfaktor werden nach 60 s ohne neue Werte in Home Assistant nicht verfügbar (`expire_after`), statt den letzten Wert weiter anzuzeigen.
+
 ## 26.0.2 (2026-12-23)
 
 Neu
