@@ -17,6 +17,14 @@ sudo bash setup.sh
 
 Beim ersten Mal legt das Skript `/etc/raspigrid/smartmeter.json` und `/etc/raspigrid/virtualshelly.json` an und bricht ab. Schlüssel vom Netzbetreiber und MQTT-Zugang eintragen, Skript nochmal starten. Mit einem Backup vom alten Pi geht es in einem Schritt: `sudo bash setup.sh BACKUP.tgz`.
 
+## RPi-Reporter (optional)
+
+```bash
+sudo bash setup.sh reporter
+```
+
+Schickt CPU-Last, Temperatur, Speicher, SD-Belegung und offene Updates vom Pi per MQTT, Home Assistant legt die Sensoren selbst an. Es ist der [RPi-Reporter-MQTT2HA-Daemon](https://github.com/ironsheep/RPi-Reporter-MQTT2HA-Daemon) 1.8.5, ohne pip. Den MQTT-Zugang nimmt er aus `/etc/raspigrid/smartmeter.json`.
+
 ## Update
 
 ```bash

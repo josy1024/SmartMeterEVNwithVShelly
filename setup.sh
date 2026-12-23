@@ -4,6 +4,7 @@
 #
 #   sudo bash setup.sh BACKUP.tgz   erste Einrichtung, Zugangsdaten aus dem Backup
 #   sudo bash setup.sh              Update, oder erste Einrichtung ohne Backup
+#   sudo bash setup.sh reporter     dazu den RPi-Reporter (CPU, Temperatur, Speicher) einrichten
 #   sudo bash setup.sh check        nur prüfen
 #
 # Kann man mehrmals laufen lassen. Vorhandene Configs in /etc/raspigrid bleiben, wie sie sind.
@@ -15,7 +16,9 @@ APP=/opt/raspigrid
 CONF=/etc/raspigrid
 SVC_USER=raspigrid
 RP_DIR=/opt/RPi-Reporter-MQTT2HA-Daemon
-RP_VENV=$APP/venv-reporter
+RP_URL=https://github.com/ironsheep/RPi-Reporter-MQTT2HA-Daemon.git
+RP_REV=4951bc918c4d889467c3386794d9e0730add4ed6  # 1.8.5, main (1.9.x) ist laut Autor nicht fertig
+RP_UNIT=/etc/systemd/system/rpi-reporter.service
 OLD_SM=home/josy/evn/SmartMeterEVNSagemcom-T210-D/config.json
 OLD_VS=home/josy/virtualshelly/config.json
 
@@ -62,6 +65,37 @@ install_config() {
   fi
 }
 
+# MQTT-Zugang kommt aus smartmeter.json, damit er nur an einer Stelle gepflegt wird
+write_reporter_env() {
+  python3 - "$CONF/smartmeter.json" <<'EOF'
+import json, re, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+for name, key in (("HOSTNAME", "mqttbrokerip"), ("PORT", "mqttbrokerport"),
+                  ("USERNAME", "mqttbrokeruser"), ("PASSWORD", "mqttbrokerpasswort")):
+    value = re.sub(r'(["\\`$])', r"\\\1", str(c[key]))
+    print(f'MQTT_{name}="{value}"')
+EOF
+}
+
+# "|| return 1" überall, weil set -e hier nicht greift, wenn der Aufrufer mit || abfängt
+install_reporter() {
+  say "RPi-Reporter"
+  apt-get -y install git net-tools python3-paho-mqtt python3-sdnotify python3-unidecode \
+    python3-colorama python3-tzlocal python3-requests python3-apt || return 1
+  [ -d "$RP_DIR" ] || git clone "$RP_URL" "$RP_DIR" || return 1
+  git -C "$RP_DIR" cat-file -e "$RP_REV" 2>/dev/null || git -C "$RP_DIR" fetch origin || return 1
+  git -C "$RP_DIR" checkout -q -f "$RP_REV" || return 1
+  git -C "$RP_DIR" apply "$SRC/reporter/debian13.patch" || return 1
+  install -d -m 755 /etc/raspigrid-reporter || return 1
+  install -m 644 "$SRC/reporter/config.ini" /etc/raspigrid-reporter/config.ini || return 1
+  (umask 077; write_reporter_env > "$CONF/reporter.env") || return 1
+  install -m 644 "$SRC/systemd/rpi-reporter.service" "$RP_UNIT" || return 1
+  systemctl daemon-reload
+  systemctl enable rpi-reporter || return 1
+  echo "Starten, der erste Blick auf die Paketliste dauert am Zero"
+  systemctl restart rpi-reporter
+}
+
 [ "$(id -u)" -eq 0 ] || die "bitte mit sudo starten"
 if [ "${1:-}" = check ]; then
   if check; then exit 0; else exit 1; fi
@@ -71,20 +105,25 @@ fi
 BACKUP=${1:-}
 . /etc/os-release
 [ "${VERSION_CODENAME:-}" = trixie ] || die "das ist ${PRETTY_NAME:-unbekannt}, nicht Debian 13"
-HAS_RP=0
+export DEBIAN_FRONTEND=noninteractive
+if [ "$BACKUP" = reporter ]; then
+  [ -f "$CONF/smartmeter.json" ] || die "zuerst Zähler und Shelly einrichten: sudo bash $0"
+  apt-get update
+  install_reporter || die "Reporter startet nicht, siehe: journalctl -u rpi-reporter -n 50"
+  say "Reporter läuft, Home Assistant legt die Sensoren selbst an"
+  exit 0
+fi
 if [ -n "$BACKUP" ]; then
   [ -f "$BACKUP" ] || die "Backup nicht gefunden: $BACKUP"
   LIST=$(tar -tzf "$BACKUP")
   for f in "$OLD_SM" "$OLD_VS"; do
     grep -qxF "$f" <<<"$LIST" || die "im Backup fehlt $f"
   done
-  if grep -qxF "${RP_DIR#/}/ISP-RPi-mqtt-daemon.py" <<<"$LIST"; then HAS_RP=1; fi
 fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 say "Pakete (dauert am Zero)"
-export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
 apt-get -y install python3-serial python3-paho-mqtt python3-sdnotify \
@@ -103,22 +142,6 @@ for s in smartmeter virtualshelly; do
   # Drop-in vom alten Setup-Skript, würde sonst den alten Startbefehl erzwingen
   rm -f "/etc/systemd/system/$s.service.d/venv.conf"
 done
-
-if [ "$HAS_RP" = 1 ] && [ ! -d "$RP_DIR" ]; then
-  say "RPi-Reporter"
-  tar -xzf "$BACKUP" -C / "${RP_DIR#/}"
-  chown root:daemon "$RP_DIR/config.ini"
-  chmod 640 "$RP_DIR/config.ini"
-fi
-if [ -f "$RP_DIR/requirements.txt" ] && [ ! -f /etc/systemd/system/rpi-reporter.service ]; then
-  apt-get -y install python3-venv
-  [ -x "$RP_VENV/bin/python" ] || python3 -m venv "$RP_VENV"
-  if "$RP_VENV/bin/pip" install --no-cache-dir -r "$RP_DIR/requirements.txt" 'paho-mqtt<2'; then
-    install -m 644 "$SRC/systemd/rpi-reporter.service" /etc/systemd/system/
-  else
-    echo "Reporter-Pakete klappen nicht, der Reporter bleibt aus. Zähler und Shelly sind nicht betroffen."
-  fi
-fi
 
 say "Updates automatisch, Logs begrenzen, Reboot am ersten Samstag im Monat um 10:00"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
@@ -145,9 +168,8 @@ say "Starten (smartmeter wartet auf das erste Telegramm)"
 systemctl enable smartmeter virtualshelly
 systemctl restart virtualshelly || true
 systemctl restart smartmeter || true
-if [ -f /etc/systemd/system/rpi-reporter.service ]; then
-  systemctl enable rpi-reporter
-  systemctl restart rpi-reporter || true
+if [ -f "$RP_UNIT" ]; then
+  install_reporter || echo "Reporter startet nicht, für Zähler und Shelly egal"
 fi
 echo "70 Sekunden warten, damit der Watchdog (60 s) auch einmal dran war"
 sleep 70

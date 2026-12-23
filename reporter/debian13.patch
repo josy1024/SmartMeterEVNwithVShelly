@@ -1,0 +1,24 @@
+diff --git a/ISP-RPi-mqtt-daemon.py b/ISP-RPi-mqtt-daemon.py
+index 68f6d83..03e62e3 100755
+--- a/ISP-RPi-mqtt-daemon.py
++++ b/ISP-RPi-mqtt-daemon.py
+@@ -309,6 +309,10 @@ def getDaemonReleases():
+     global daemon_version_list
+     global daemon_last_fetch_time
+ 
++    # keine Abfrage beim Hersteller: ohne Netz oder Server würde der Reporter abstürzen
++    daemon_version_list = [ 'NOT-LOADED' ]
++    return
++
+     newVersionList = []
+     latestVersion = ''
+ 
+@@ -545,7 +549,7 @@ def getDeviceModel():
+ 
+ def getLinuxRelease():
+     global rpi_linux_release
+-    out = subprocess.Popen("/bin/cat /etc/apt/sources.list | /bin/egrep -v '#' | /usr/bin/awk '{ print $3 }' | /bin/sed -e 's/-/ /g' | /usr/bin/cut -f1 -d' ' | /bin/grep . | /usr/bin/sort -u",
++    out = subprocess.Popen(". /etc/os-release; echo $VERSION_CODENAME",
+                            shell=True,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)

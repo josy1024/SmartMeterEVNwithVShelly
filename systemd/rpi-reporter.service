@@ -2,14 +2,21 @@
 Description=RPi Reporter MQTT2HA
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
-User=daemon
-SupplementaryGroups=video
-WorkingDirectory=/opt/RPi-Reporter-MQTT2HA-Daemon
-ExecStart=/opt/raspigrid/venv-reporter/bin/python -u /opt/RPi-Reporter-MQTT2HA-Daemon/ISP-RPi-mqtt-daemon.py
+# READY kommt nach der MQTT-Verbindung, davor liest er die Paketliste (dauert am Zero)
+Type=notify
+TimeoutStartSec=300
 Restart=always
 RestartSec=30
+User=daemon
+SupplementaryGroups=video
+EnvironmentFile=/etc/raspigrid/reporter.env
+ExecStart=/usr/bin/python3 -u /opt/RPi-Reporter-MQTT2HA-Daemon/ISP-RPi-mqtt-daemon.py -c /etc/raspigrid-reporter
+StandardOutput=null
+NoNewPrivileges=true
+ProtectHome=true
 
 [Install]
 WantedBy=multi-user.target
