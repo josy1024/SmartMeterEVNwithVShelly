@@ -56,6 +56,10 @@ journalctl -u smartmeter -u virtualshelly -f
 python3 -m unittest discover tests
 ```
 
+## Änderungen
+
+Siehe [CHANGELOG.md](CHANGELOG.md).
+
 ## Herkunft
 
 Auslesen des Zählers nach [SmartMeterEVNSagemcom-T210-D](https://github.com/josy1024/SmartMeterEVNSagemcom-T210-D), ursprünglich von greenMike, [Anleitung von Michael Reitbauer](https://www.michaelreitbauer.at/smart-meter-monitoring/). Lizenz: GPL-3.0, siehe LICENSE.
